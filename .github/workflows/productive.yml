@@ -1,0 +1,66 @@
+name: Productive
+
+on:
+  push:
+    branches: [productive]
+  pull_request:
+    branches: [productive]
+  workflow_dispatch:
+
+concurrency:
+  group: productive-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  ECR_ACCOUNT: 013323007402.dkr.ecr.eu-west-1.amazonaws.com
+  IMAGE_TAGS: ${{ github.ref == 'refs/heads/productive' && format('latest {0}', github.sha) || format('gha-test-{0}', github.sha) }}
+
+jobs:
+  test:
+    name: rake test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: 4.0.3
+          bundler-cache: true
+      - run: bundle exec rake test
+
+  image:
+    name: Build & push multi-arch
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: productiveio/ci-platform/actions/aws-setup@v0.23.0
+        with:
+          role-to-assume: arn:aws:iam::013323007402:role/prometheus_exporter-github-build-role
+          aws-region: eu-west-1
+          registry: ${{ env.ECR_ACCOUNT }}
+      - name: buildx push
+        run: |
+          tags=()
+          for tag in $IMAGE_TAGS; do
+            tags+=(-t "$ECR_ACCOUNT/prometheus_exporter:$tag")
+          done
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --provenance=false --pull --push \
+            "${tags[@]}" \
+            .
