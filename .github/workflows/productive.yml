@@ -2,7 +2,7 @@ name: Productive
 
 on:
   push:
-    branches: [productive]
+    branches: [productive, ci/github-actions]
   pull_request:
     branches: [productive]
   workflow_dispatch:
